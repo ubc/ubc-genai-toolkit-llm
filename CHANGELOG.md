@@ -2,6 +2,16 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+-   **Ollama: image `data` is always read as base64.** The provider now decodes `images[].data` to bytes before handing it to the `ollama` client, which otherwise treats any string that names an existing file as a path and reads that file. Base64 input reaches Ollama as the same bytes as before, on both `sendConversation` and `streamConversation`. Data that is not base64 text (for example a file path such as `./photo.png`, or a `data:` URI) is rejected with an `APIError` (400) before any request is made; read the file yourself and pass `fs.readFileSync(path).toString('base64')`. `streamConversation` now maps messages exactly like `sendConversation`, so assistant tool calls in the history are sent there too.
+-   **Anthropic: `system` messages in the history are sent.** When no `systemPrompt` option is given, the text of any `system` messages in the conversation (joined with a blank line) becomes the request's top-level `system` field, so `Conversation.addMessage('system', …)` works on Anthropic as it does on the other providers. When `systemPrompt` is given it is used as before and history `system` messages are not sent.
+-   **Anthropic: provider-specific options no longer replace toolkit-managed request fields.** Extra `LLMOptions` keys are still forwarded, but `model`, `messages`, `max_tokens`, `system`, `temperature`, `tools`, `tool_choice` and `stream` set by the toolkit take precedence over passthrough keys of the same name, matching the OpenAI-compatible and Ollama providers. A passthrough key the toolkit leaves unset is still sent (for example `system` as content blocks when there is no system prompt, or `max_tokens` when `maxTokens` is not given).
+-   **API keys no longer appear in `console.log` / `util.inspect` output** of `LLMModule`, its conversations or its providers. The configuration and SDK clients are kept on non-enumerable fields; how they are used is unchanged.
+-   **Debug logs describe request options without their values.** Ollama, UBC LLM Sandbox and UBC LLM Proxy debug lines list the option names, the system prompt length and the tool count instead of the full options object. Log levels are unchanged.
+
 ## [0.7.3] - 2026-11-20
 
 ### Security

@@ -15,7 +15,10 @@
  *
  * Toolkit fields (`model`, `temperature`, …) are pulled out so `...rest` can carry Anthropic-only
  * parameters. `structuredOutputName` is stripped because it is OpenAI-specific and must not be
- * forwarded to Anthropic.
+ * forwarded to Anthropic. `...rest` is spread first in every request, so passthrough keys add
+ * parameters but never replace the ones the toolkit sets (`model`, `messages`, `max_tokens`,
+ * `system`, `temperature`, `tools`, `tool_choice`, `stream`). A passthrough key the toolkit
+ * leaves unset (e.g. `system` with no system prompt anywhere) is still sent.
  *
  * @see {@link Provider} for the shared interface.
  */
@@ -28,6 +31,7 @@ const ubc_genai_toolkit_core_1 = require("ubc-genai-toolkit-core");
 const sdk_1 = __importDefault(require("@anthropic-ai/sdk"));
 const zod_1 = require("@anthropic-ai/sdk/helpers/zod");
 const anthropic_mapping_1 = require("./anthropic-mapping");
+const log_helpers_1 = require("./log-helpers");
 /**
  * Splits {@link LLMOptions} into known toolkit fields vs `rest` spread onto Anthropic requests.
  */
@@ -50,6 +54,24 @@ function separateOptions(options = {}) {
         structuredOutputName: _structuredOutputName,
     };
     return { known, rest };
+}
+/**
+ * Returns only the entries whose value is defined, so a field the toolkit leaves unset does not
+ * blank out a passthrough value of the same name.
+ */
+function definedFields(fields) {
+    return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+}
+/**
+ * `max_tokens` for a request: the toolkit `maxTokens` option, else a raw `max_tokens` passthrough
+ * (kept working for callers who used Anthropic's own name), else 4096 — the API requires a
+ * positive value.
+ */
+function anthropicMaxTokens(options, rest) {
+    const passthrough = rest.max_tokens;
+    return (options?.maxTokens ||
+        (typeof passthrough === 'number' && passthrough > 0 ? passthrough : 0) ||
+        4096);
 }
 /** Maps toolkit `reasoningEffort` to Anthropic thinking/output_config without rewriting the value. */
 function anthropicReasoningFields(reasoningEffort) {
@@ -75,6 +97,7 @@ class AnthropicProvider {
      */
     constructor(apiKey, defaultModel, logger) {
         this.client = new sdk_1.default({ apiKey });
+        (0, log_helpers_1.hideFromInspection)(this, 'client');
         this.defaultModel = defaultModel;
         this.logger = logger;
         this.logger.debug('AnthropicProvider initialized', { defaultModel });
@@ -124,22 +147,21 @@ class AnthropicProvider {
         return this.sendConversation(messages, options);
     }
     /**
-     * Non-streaming Messages API call. `options.systemPrompt` becomes the `system` parameter; any
-     * `system` entries inside `messages` are filtered out of `messages` because Anthropic expects
-     * system text only at the top level.
+     * Non-streaming Messages API call. `options.systemPrompt` becomes the `system` parameter; when it
+     * is absent, the text of any `system` entries in `messages` is sent there instead. System entries
+     * are always removed from `messages` because Anthropic expects system text only at the top level.
      * @param messages - The messages to send to the Anthropic API
      * @param options - The options for the Anthropic API
      * @returns The response from the Anthropic API
      */
     async sendConversation(messages, options) {
         const model = options?.model || this.defaultModel;
-        const systemPrompt = options?.systemPrompt; // Extract system prompt
+        // `systemPrompt` option, else any `system` messages from the history.
+        const systemPrompt = (0, anthropic_mapping_1.resolveAnthropicSystem)(messages, options?.systemPrompt);
         this.logger.debug('Sending conversation to Anthropic', {
             model,
             messageCount: messages.length,
             hasSystemPrompt: !!systemPrompt,
-            // Avoid logging potentially sensitive options content directly
-            // options: options // Consider selective logging if needed
         });
         // Anthropic does not allow `system` inside `messages`; system-only instructions must use the top-level `system` field instead.
         // System filtering + tool_use / tool_result mapping live in anthropic-mapping.
@@ -148,20 +170,21 @@ class AnthropicProvider {
             const { rest } = separateOptions(options);
             const reasoningFields = anthropicReasoningFields(options?.reasoningEffort);
             // Construct parameters for the Anthropic API call.
+            // Passthrough first so it cannot replace the fields the toolkit manages.
             const params = {
+                ...rest,
                 model: model,
                 messages: anthropicMessages,
-                // API requires a positive max_tokens; 4096 matches a reasonable default when callers omit maxTokens.
-                max_tokens: options?.maxTokens || 4096,
-                temperature: options?.temperature,
-                // Pass the extracted system prompt directly to the 'system' parameter.
-                system: systemPrompt,
-                tools: options?.tools && options.tools.length > 0
-                    ? (0, anthropic_mapping_1.toAnthropicTools)(options.tools)
-                    : undefined,
-                tool_choice: (0, anthropic_mapping_1.toAnthropicToolChoice)(options?.toolChoice),
+                max_tokens: anthropicMaxTokens(options, rest),
+                ...definedFields({
+                    temperature: options?.temperature,
+                    system: systemPrompt,
+                    tools: options?.tools && options.tools.length > 0
+                        ? (0, anthropic_mapping_1.toAnthropicTools)(options.tools)
+                        : undefined,
+                    tool_choice: (0, anthropic_mapping_1.toAnthropicToolChoice)(options?.toolChoice),
+                }),
                 stream: false,
-                ...rest,
                 ...reasoningFields,
                 // TODO: Potentially map other options like stop_sequences if added to LLMOptions
             };
@@ -193,21 +216,24 @@ class AnthropicProvider {
             throw new ubc_genai_toolkit_core_1.APIError('Tool calling is not supported with structured output; use sendConversation for the tool loop.', 400, { provider: 'anthropic' });
         }
         const model = options?.model || this.defaultModel;
-        const systemPrompt = options?.systemPrompt;
+        const systemPrompt = (0, anthropic_mapping_1.resolveAnthropicSystem)(messages, options?.systemPrompt);
         // System filtering + tool_use / tool_result mapping live in anthropic-mapping.
         const anthropicMessages = (0, anthropic_mapping_1.toAnthropicMessages)(messages);
         try {
             const { rest } = separateOptions(options);
             const reasoningFields = anthropicReasoningFields(options?.reasoningEffort);
             // `parse` validates `parsed_output` against the Zod schema server-side (when supported); we still null-check below.
+            // Passthrough first so it cannot replace the fields the toolkit manages.
             const response = await this.client.messages.parse({
+                ...rest,
                 model,
                 messages: anthropicMessages,
-                max_tokens: options?.maxTokens || 4096,
-                temperature: options?.temperature,
-                system: systemPrompt,
+                max_tokens: anthropicMaxTokens(options, rest),
+                ...definedFields({
+                    temperature: options?.temperature,
+                    system: systemPrompt,
+                }),
                 stream: false,
-                ...rest,
                 output_config: {
                     ...(reasoningFields.output_config ?? {}),
                     // The SDK helper is typed (and implemented) for Zod 4 schemas only.
@@ -243,7 +269,7 @@ class AnthropicProvider {
      */
     async streamConversation(messages, callback, options) {
         const model = options?.model || this.defaultModel;
-        const systemPrompt = options?.systemPrompt;
+        const systemPrompt = (0, anthropic_mapping_1.resolveAnthropicSystem)(messages, options?.systemPrompt);
         this.logger.debug('Streaming conversation from Anthropic', {
             model,
             messageCount: messages.length,
@@ -261,18 +287,21 @@ class AnthropicProvider {
         const reasoningFields = anthropicReasoningFields(options?.reasoningEffort);
         try {
             // Construct parameters, ensuring stream is set to true.
+            // Passthrough first so it cannot replace the fields the toolkit manages.
             const params = {
+                ...rest,
                 model: model,
                 messages: anthropicMessages,
-                max_tokens: options?.maxTokens || 4096,
-                temperature: options?.temperature,
-                system: systemPrompt,
-                tools: options?.tools && options.tools.length > 0
-                    ? (0, anthropic_mapping_1.toAnthropicTools)(options.tools)
-                    : undefined,
-                tool_choice: (0, anthropic_mapping_1.toAnthropicToolChoice)(options?.toolChoice),
+                max_tokens: anthropicMaxTokens(options, rest),
+                ...definedFields({
+                    temperature: options?.temperature,
+                    system: systemPrompt,
+                    tools: options?.tools && options.tools.length > 0
+                        ? (0, anthropic_mapping_1.toAnthropicTools)(options.tools)
+                        : undefined,
+                    tool_choice: (0, anthropic_mapping_1.toAnthropicToolChoice)(options?.toolChoice),
+                }),
                 stream: true,
-                ...rest,
                 ...reasoningFields,
             };
             const stream = await this.client.messages.create(params);
@@ -349,7 +378,10 @@ class AnthropicProvider {
      */
     async embed(texts, options) {
         const errorMessage = 'Embeddings are not supported by the Anthropic provider.';
-        this.logger.warn(errorMessage, { textsLength: texts.length, options });
+        this.logger.warn(errorMessage, {
+            textsLength: texts.length,
+            ...(0, log_helpers_1.describeOptionsForLog)(options),
+        });
         throw new ubc_genai_toolkit_core_1.APIError(errorMessage, 501, { provider: 'anthropic' });
     }
     /**

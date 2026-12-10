@@ -26,6 +26,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.OpenAIProvider = void 0;
 const openai_1 = __importDefault(require("openai"));
 const zod_1 = require("openai/helpers/zod");
+const log_helpers_1 = require("./log-helpers");
 const ubc_genai_toolkit_core_1 = require("ubc-genai-toolkit-core");
 const openai_compat_mapping_1 = require("./openai-compat-mapping");
 class OpenAIProvider {
@@ -42,6 +43,7 @@ class OpenAIProvider {
             apiKey,
             ...(options?.endpoint ? { baseURL: options.endpoint } : {}),
         });
+        (0, log_helpers_1.hideFromInspection)(this, 'client');
         this.defaultModel = defaultModel;
         this.embeddingModel = options?.embeddingModel;
         this.logger = logger;

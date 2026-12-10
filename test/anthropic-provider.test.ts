@@ -22,6 +22,7 @@ vi.mock('@anthropic-ai/sdk/helpers/zod', () => ({
 }));
 
 import { AnthropicProvider } from '../src/providers/anthropic-provider';
+import { LLMModule } from '../src/llm-module';
 
 const calculator = {
 	name: 'calculator',
@@ -157,5 +158,193 @@ describe('AnthropicProvider tool calling', () => {
 		const params = createMock.mock.calls[0][0];
 		expect(params.thinking).toEqual({ type: 'disabled' });
 		expect(params.output_config).toBeUndefined();
+	});
+});
+
+function mockTextResponse() {
+	createMock.mockResolvedValue({
+		id: 'msg_s',
+		model: 'claude-x',
+		stop_reason: 'end_turn',
+		stop_sequence: null,
+		content: [{ type: 'text', text: 'ok' }],
+		usage: { input_tokens: 1, output_tokens: 1 },
+	});
+}
+
+async function* emptyStream() {
+	yield { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: {} };
+}
+
+describe('AnthropicProvider system text from history', () => {
+	const history = [
+		{ role: 'system' as const, content: 'You are a helpful assistant.' },
+		{ role: 'user' as const, content: 'What is the capital of France?' },
+	];
+
+	it('sends history system messages as `system` when no systemPrompt is given', async () => {
+		mockTextResponse();
+		const provider = new AnthropicProvider('key', 'claude-x', new NoopLogger());
+		await provider.sendConversation(history);
+
+		const params = createMock.mock.calls[0][0];
+		expect(params.system).toBe('You are a helpful assistant.');
+		expect(params.messages).toEqual([
+			{ role: 'user', content: 'What is the capital of France?' },
+		]);
+	});
+
+	it("reaches the model from Conversation.addMessage('system', ...)", async () => {
+		mockTextResponse();
+		const llm = new LLMModule({
+			provider: 'anthropic',
+			apiKey: 'key',
+			defaultModel: 'claude-x',
+			logger: new NoopLogger(),
+		});
+		const conversation = llm.createConversation();
+		conversation.addMessage('system', 'You are a helpful assistant.');
+		conversation.addMessage('user', 'What is the capital of France?');
+		await conversation.send({ maxTokens: 50 });
+
+		const params = createMock.mock.calls[0][0];
+		expect(params.system).toBe('You are a helpful assistant.');
+		expect(params.max_tokens).toBe(50);
+	});
+
+	it('joins several history system messages with a blank line', async () => {
+		mockTextResponse();
+		const provider = new AnthropicProvider('key', 'claude-x', new NoopLogger());
+		await provider.sendConversation([
+			{ role: 'system', content: 'First.' },
+			{ role: 'user', content: 'hi' },
+			{ role: 'system', content: 'Second.' },
+		]);
+
+		expect(createMock.mock.calls[0][0].system).toBe('First.\n\nSecond.');
+	});
+
+	it('keeps using systemPrompt (and ignores history system messages) when it is given', async () => {
+		mockTextResponse();
+		const provider = new AnthropicProvider('key', 'claude-x', new NoopLogger());
+		await provider.sendConversation(history, { systemPrompt: 'App prompt.' });
+
+		expect(createMock.mock.calls[0][0].system).toBe('App prompt.');
+	});
+
+	it('leaves system unset when there is no system text anywhere', async () => {
+		mockTextResponse();
+		const provider = new AnthropicProvider('key', 'claude-x', new NoopLogger());
+		await provider.sendConversation([{ role: 'user', content: 'hi' }]);
+
+		expect(createMock.mock.calls[0][0]).not.toHaveProperty('system');
+	});
+
+	it('applies the same rule on the streaming and structured paths', async () => {
+		createMock.mockResolvedValue(emptyStream());
+		parseMock.mockResolvedValue({
+			id: 'msg_p',
+			model: 'claude-x',
+			stop_reason: 'end_turn',
+			stop_sequence: null,
+			content: [{ type: 'text', text: '{"a":"b"}' }],
+			usage: { input_tokens: 1, output_tokens: 1 },
+			parsed_output: { a: 'b' },
+		});
+		const provider = new AnthropicProvider('key', 'claude-x', new NoopLogger());
+
+		await provider.streamConversation(history, () => {});
+		await provider.sendStructuredConversation(history, z.object({ a: z.string() }));
+
+		expect(createMock.mock.calls[0][0].system).toBe('You are a helpful assistant.');
+		expect(parseMock.mock.calls[0][0].system).toBe('You are a helpful assistant.');
+	});
+});
+
+describe('AnthropicProvider option passthrough', () => {
+	it('does not let passthrough keys replace model, messages, max_tokens or system', async () => {
+		mockTextResponse();
+		const provider = new AnthropicProvider('key', 'claude-x', new NoopLogger());
+		await provider.sendConversation([{ role: 'user', content: 'hi' }], {
+			systemPrompt: 'App prompt.',
+			maxTokens: 100,
+			system: 'Other prompt.',
+			messages: [{ role: 'user', content: 'replaced' }],
+			max_tokens: 999999,
+			tool_choice: { type: 'any' },
+			toolChoice: 'none',
+		});
+
+		const params = createMock.mock.calls[0][0];
+		expect(params.model).toBe('claude-x');
+		expect(params.system).toBe('App prompt.');
+		expect(params.messages).toEqual([{ role: 'user', content: 'hi' }]);
+		expect(params.max_tokens).toBe(100);
+		expect(params.tool_choice).toEqual({ type: 'none' });
+	});
+
+	it('still forwards provider-specific keys the toolkit does not set', async () => {
+		mockTextResponse();
+		const provider = new AnthropicProvider('key', 'claude-x', new NoopLogger());
+		const cachedSystem = [
+			{ type: 'text', text: 'Long context', cache_control: { type: 'ephemeral' } },
+		];
+		await provider.sendConversation([{ role: 'user', content: 'hi' }], {
+			top_k: 5,
+			metadata: { user_id: 'u1' },
+			system: cachedSystem,
+			max_tokens: 2048,
+		});
+
+		const params = createMock.mock.calls[0][0];
+		expect(params.top_k).toBe(5);
+		expect(params.metadata).toEqual({ user_id: 'u1' });
+		expect(params.system).toEqual(cachedSystem);
+		expect(params.max_tokens).toBe(2048);
+		expect(params.stream).toBe(false);
+	});
+
+	it('defaults max_tokens to 4096', async () => {
+		mockTextResponse();
+		const provider = new AnthropicProvider('key', 'claude-x', new NoopLogger());
+		await provider.sendConversation([{ role: 'user', content: 'hi' }]);
+
+		expect(createMock.mock.calls[0][0].max_tokens).toBe(4096);
+	});
+
+	it('keeps toolkit fields on the streaming and structured paths', async () => {
+		createMock.mockResolvedValue(emptyStream());
+		parseMock.mockResolvedValue({
+			id: 'msg_p',
+			model: 'claude-x',
+			stop_reason: 'end_turn',
+			stop_sequence: null,
+			content: [{ type: 'text', text: '{"a":"b"}' }],
+			usage: { input_tokens: 1, output_tokens: 1 },
+			parsed_output: { a: 'b' },
+		});
+		const provider = new AnthropicProvider('key', 'claude-x', new NoopLogger());
+		const options = {
+			systemPrompt: 'App prompt.',
+			system: 'Other prompt.',
+			messages: [],
+			stream: false,
+			top_k: 3,
+		};
+
+		await provider.streamConversation([{ role: 'user', content: 'hi' }], () => {}, options);
+		await provider.sendStructuredConversation(
+			[{ role: 'user', content: 'hi' }],
+			z.object({ a: z.string() }),
+			options
+		);
+
+		for (const params of [createMock.mock.calls[0][0], parseMock.mock.calls[0][0]]) {
+			expect(params.system).toBe('App prompt.');
+			expect(params.messages).toEqual([{ role: 'user', content: 'hi' }]);
+			expect(params.top_k).toBe(3);
+		}
+		expect(createMock.mock.calls[0][0].stream).toBe(true);
+		expect(parseMock.mock.calls[0][0].output_config.format).toEqual({ type: 'json_schema' });
 	});
 });

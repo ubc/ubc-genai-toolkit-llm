@@ -26,6 +26,7 @@ const ubc_genai_toolkit_core_1 = require("ubc-genai-toolkit-core");
 const ollama_1 = require("ollama");
 const zod_json_schema_1 = require("./zod-json-schema");
 const ollama_mapping_1 = require("./ollama-mapping");
+const log_helpers_1 = require("./log-helpers");
 /**
  * Pulls toolkit-managed fields off `LLMOptions`, maps temperature / maxTokens into Ollama’s
  * `options` object shape, and returns the remainder as `rest` for merging.
@@ -81,6 +82,7 @@ class OllamaProvider {
     constructor(endpoint, defaultModel, logger, options) {
         // Instantiate the client here with the host
         this.client = new ollama_1.Ollama({ host: endpoint });
+        (0, log_helpers_1.hideFromInspection)(this, 'client');
         this.endpoint = endpoint;
         this.defaultModel = defaultModel;
         this.embeddingModel = options?.embeddingModel;
@@ -141,11 +143,12 @@ class OllamaProvider {
         this.logger.debug('Sending conversation to Ollama', {
             model,
             messageCount: messages.length,
-            options,
+            ...(0, log_helpers_1.describeOptionsForLog)(options),
         });
+        // Convert the messages to the Ollama format. Outside the try so an invalid
+        // image surfaces as its own 400 rather than a wrapped provider error.
+        const ollamaMessages = (0, ollama_mapping_1.toOllamaMessages)(messages);
         try {
-            // Convert the messages to the Ollama format
-            const ollamaMessages = (0, ollama_mapping_1.toOllamaMessages)(messages);
             // Separate known, Ollama-specific, and passthrough options
             const { ollamaSpecific, rest } = separateOptions(options);
             const think = ollamaThinkFromEffort(options?.reasoningEffort);
@@ -270,13 +273,10 @@ class OllamaProvider {
         this.logger.debug('Streaming conversation from Ollama', {
             model,
             messageCount: messages.length,
-            options,
+            ...(0, log_helpers_1.describeOptionsForLog)(options),
         });
-        const ollamaMessages = messages.map((msg) => ({
-            role: msg.role,
-            content: msg.content,
-            ...(0, ollama_mapping_1.ollamaImages)(msg),
-        }));
+        // Same mapping as sendConversation (images decoded to bytes, tool history kept).
+        const ollamaMessages = (0, ollama_mapping_1.toOllamaMessages)(messages);
         const { ollamaSpecific, rest } = separateOptions(options);
         const think = ollamaThinkFromEffort(options?.reasoningEffort);
         const finalOptions = { ...rest, ...ollamaSpecific };
@@ -361,7 +361,7 @@ class OllamaProvider {
         this.logger.debug('Generating embeddings with Ollama', {
             model,
             textCount: texts.length,
-            options,
+            ...(0, log_helpers_1.describeOptionsForLog)(options),
         });
         try {
             // Pass the whole array to ollama.embed

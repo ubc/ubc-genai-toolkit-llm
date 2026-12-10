@@ -14,7 +14,10 @@
  *
  * Toolkit fields (`model`, `temperature`, …) are pulled out so `...rest` can carry Anthropic-only
  * parameters. `structuredOutputName` is stripped because it is OpenAI-specific and must not be
- * forwarded to Anthropic.
+ * forwarded to Anthropic. `...rest` is spread first in every request, so passthrough keys add
+ * parameters but never replace the ones the toolkit sets (`model`, `messages`, `max_tokens`,
+ * `system`, `temperature`, `tools`, `tool_choice`, `stream`). A passthrough key the toolkit
+ * leaves unset (e.g. `system` with no system prompt anywhere) is still sent.
  *
  * @see {@link Provider} for the shared interface.
  */
@@ -53,9 +56,9 @@ export declare class AnthropicProvider implements Provider {
      */
     sendMessage(message: string, options?: LLMOptions): Promise<LLMResponse>;
     /**
-     * Non-streaming Messages API call. `options.systemPrompt` becomes the `system` parameter; any
-     * `system` entries inside `messages` are filtered out of `messages` because Anthropic expects
-     * system text only at the top level.
+     * Non-streaming Messages API call. `options.systemPrompt` becomes the `system` parameter; when it
+     * is absent, the text of any `system` entries in `messages` is sent there instead. System entries
+     * are always removed from `messages` because Anthropic expects system text only at the top level.
      * @param messages - The messages to send to the Anthropic API
      * @param options - The options for the Anthropic API
      * @returns The response from the Anthropic API

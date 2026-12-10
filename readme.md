@@ -270,7 +270,8 @@ const response = await llm.sendConversation(
 ```
 
 - `data` is raw base64 **without** a `data:` URI prefix (e.g.
-  `buffer.toString('base64')`); each provider wraps it as needed.
+  `buffer.toString('base64')`); each provider wraps it as needed. `data` is
+  never treated as a file path: read files yourself, as above.
 - Messages without `images` are sent as a plain text string exactly as before —
   this is fully backwards compatible.
 - Images combine with **structured output**, so you can ask a vision model to

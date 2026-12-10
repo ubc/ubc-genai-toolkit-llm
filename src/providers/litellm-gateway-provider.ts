@@ -41,6 +41,7 @@ import {
 	ToolkitError,
 } from 'ubc-genai-toolkit-core';
 import type { ZodType } from '../types';
+import { describeOptionsForLog, hideFromInspection } from './log-helpers';
 import {
 	separateOpenAIOptions,
 	buildOpenAICompatCompletionFields,
@@ -123,6 +124,7 @@ export abstract class LiteLLMGatewayProvider implements Provider {
 			apiKey: config.apiKey,
 			baseURL: config.baseURL,
 		});
+		hideFromInspection(this, 'client');
 		this.endpoint = config.baseURL;
 		this.defaultModel = config.defaultModel;
 		this.embeddingModel = config.embeddingModel;
@@ -364,7 +366,7 @@ export abstract class LiteLLMGatewayProvider implements Provider {
 			this.logger.debug(`Sending conversation to ${this.displayName}`, {
 				model,
 				messageCount: messages.length,
-				options,
+				...describeOptionsForLog(options),
 			});
 
 			const response = await this.client.chat.completions.create({
@@ -455,7 +457,7 @@ export abstract class LiteLLMGatewayProvider implements Provider {
 			this.logger.debug(`Streaming conversation from ${this.displayName}`, {
 				model,
 				messageCount: messages.length,
-				options,
+				...describeOptionsForLog(options),
 			});
 
 			const stream = await this.client.chat.completions.create({
@@ -552,7 +554,7 @@ export abstract class LiteLLMGatewayProvider implements Provider {
 			this.logger.debug(`Generating embeddings with ${this.displayName}`, {
 				model,
 				textCount: texts.length,
-				options,
+				...describeOptionsForLog(options),
 			});
 
 			// Extract provider-specific options (like dimensions)

@@ -8,6 +8,7 @@ const anthropic_provider_1 = require("./providers/anthropic-provider");
 const ubc_llm_sandbox_provider_1 = require("./providers/ubc-llm-sandbox-provider");
 const ubc_llm_proxy_provider_1 = require("./providers/ubc-llm-proxy-provider");
 const conversation_1 = require("./conversation");
+const log_helpers_1 = require("./providers/log-helpers");
 /**
  * Default LLM configuration
  */
@@ -26,6 +27,8 @@ class LLMModule {
      */
     constructor(config) {
         this.config = (0, ubc_genai_toolkit_core_1.mergeWithDefaults)(config, DEFAULT_LLM_CONFIG);
+        // The config holds the API key; keep it out of console.log / util.inspect output.
+        (0, log_helpers_1.hideFromInspection)(this, 'config');
         this.logger = this.config.logger;
         this.provider = this.initializeProvider();
     }

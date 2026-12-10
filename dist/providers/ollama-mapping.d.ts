@@ -12,17 +12,30 @@
  */
 import { Message, StopReason, ToolCall, ToolDefinition } from '../types';
 /**
- * Ollama attaches images to a message via an `images` field of base64 strings
- * (vision-capable models). Returns an empty object for text-only messages.
+ * Decodes a toolkit image (`MessageImage.data`, base64 text) into raw bytes.
+ *
+ * ollama-js treats a *string* image as either a filesystem path (when a file
+ * by that name exists) or already-encoded base64, so handing it the string
+ * would let the data be read as a path. Bytes are always base64-encoded
+ * verbatim by the client, so the server receives exactly the image the caller
+ * supplied.
+ *
+ * @throws {APIError} 400 when the data is not base64 text.
+ */
+export declare function decodeOllamaImageData(data: string, index?: number): Uint8Array;
+/**
+ * Ollama attaches images to a message via an `images` field (vision-capable
+ * models). The toolkit's base64 data is decoded to bytes here; ollama-js
+ * re-encodes them for the wire. Returns an empty object for text-only messages.
  */
 export declare function ollamaImages(msg: Message): {
-    images?: string[];
+    images?: Uint8Array[];
 };
 /** Structural shape of an Ollama chat message (subset the toolkit produces). */
 export interface OllamaChatMessage {
     role: string;
     content: string;
-    images?: string[];
+    images?: Uint8Array[];
     tool_calls?: Array<{
         function: {
             name: string;

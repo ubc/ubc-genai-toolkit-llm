@@ -12,19 +12,47 @@
  *   {@link StopReason}.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.decodeOllamaImageData = decodeOllamaImageData;
 exports.ollamaImages = ollamaImages;
 exports.toOllamaMessages = toOllamaMessages;
 exports.toOllamaTools = toOllamaTools;
 exports.fromOllamaToolCalls = fromOllamaToolCalls;
 exports.mapOllamaDoneReason = mapOllamaDoneReason;
+const ubc_genai_toolkit_core_1 = require("ubc-genai-toolkit-core");
 const zod_json_schema_1 = require("./zod-json-schema");
 /**
- * Ollama attaches images to a message via an `images` field of base64 strings
- * (vision-capable models). Returns an empty object for text-only messages.
+ * Base64 as the toolkit documents it for {@link MessageImage.data}: the
+ * standard alphabet (URL-safe `-`/`_` also tolerated), optional `=` padding,
+ * and line breaks or other whitespace between groups.
+ */
+const BASE64_IMAGE_DATA = /^[A-Za-z0-9+/\-_\s]*(?:=\s*){0,2}$/;
+/**
+ * Decodes a toolkit image (`MessageImage.data`, base64 text) into raw bytes.
+ *
+ * ollama-js treats a *string* image as either a filesystem path (when a file
+ * by that name exists) or already-encoded base64, so handing it the string
+ * would let the data be read as a path. Bytes are always base64-encoded
+ * verbatim by the client, so the server receives exactly the image the caller
+ * supplied.
+ *
+ * @throws {APIError} 400 when the data is not base64 text.
+ */
+function decodeOllamaImageData(data, index = 0) {
+    if (typeof data !== 'string' || !BASE64_IMAGE_DATA.test(data)) {
+        throw new ubc_genai_toolkit_core_1.APIError(`images[${index}].data must be base64-encoded image bytes (no data: URI prefix).`, 400, { provider: 'ollama' });
+    }
+    return Buffer.from(data, 'base64');
+}
+/**
+ * Ollama attaches images to a message via an `images` field (vision-capable
+ * models). The toolkit's base64 data is decoded to bytes here; ollama-js
+ * re-encodes them for the wire. Returns an empty object for text-only messages.
  */
 function ollamaImages(msg) {
     return msg.images && msg.images.length > 0
-        ? { images: msg.images.map((image) => image.data) }
+        ? {
+            images: msg.images.map((image, index) => decodeOllamaImageData(image.data, index)),
+        }
         : {};
 }
 /**

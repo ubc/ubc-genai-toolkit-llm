@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
 	toOllamaMessages,
 	toOllamaTools,
+	decodeOllamaImageData,
 	fromOllamaToolCalls,
 	mapOllamaDoneReason,
 } from '../src/providers/ollama-mapping';
@@ -38,9 +39,45 @@ describe('toOllamaMessages', () => {
 
 	it('passes plain messages (and images) through', () => {
 		const out = toOllamaMessages([
-			{ role: 'user', content: 'hi', images: [{ data: 'AAA', mimeType: 'image/png' }] },
+			{ role: 'user', content: 'hi', images: [{ data: 'AAECAw==', mimeType: 'image/png' }] },
 		]);
-		expect(out).toEqual([{ role: 'user', content: 'hi', images: ['AAA'] }]);
+		expect(out).toEqual([
+			{ role: 'user', content: 'hi', images: [Buffer.from([0, 1, 2, 3])] },
+		]);
+		expect(out[0].images![0]).toBeInstanceOf(Uint8Array);
+	});
+});
+
+describe('decodeOllamaImageData', () => {
+	it('decodes base64 (padded, unpadded, line-wrapped, URL-safe) to bytes', () => {
+		const bytes = Buffer.from([0xfb, 0xff, 0x00, 0x10, 0x20]);
+		const b64 = bytes.toString('base64'); // '+/8AECA='
+		expect(Buffer.from(decodeOllamaImageData(b64))).toEqual(bytes);
+		expect(Buffer.from(decodeOllamaImageData(b64.replace(/=+$/, '')))).toEqual(bytes);
+		expect(Buffer.from(decodeOllamaImageData('+/8A\r\nECA=\n'))).toEqual(bytes);
+		expect(Buffer.from(decodeOllamaImageData('-_8AECA='))).toEqual(bytes);
+	});
+
+	it('rejects data that is not base64 text, naming the image index', () => {
+		for (const bad of ['./photo.png', 'C:\\img\\a.png', 'data:image/png;base64,AAAA', 'AA==AA']) {
+			expect(() => decodeOllamaImageData(bad, 2)).toThrowError(/images\[2\]\.data/);
+		}
+		expect(() => decodeOllamaImageData(123 as unknown as string)).toThrowError(/base64/);
+	});
+
+	it('is applied to every image of a message', () => {
+		expect(() =>
+			toOllamaMessages([
+				{
+					role: 'user',
+					content: 'x',
+					images: [
+						{ data: 'AAAA', mimeType: 'image/png' },
+						{ data: 'not base64!', mimeType: 'image/png' },
+					],
+				},
+			])
+		).toThrowError(/images\[1\]/);
 	});
 });
 

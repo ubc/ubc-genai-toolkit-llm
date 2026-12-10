@@ -30,6 +30,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiteLLMGatewayProvider = void 0;
 const openai_1 = __importDefault(require("openai"));
 const ubc_genai_toolkit_core_1 = require("ubc-genai-toolkit-core");
+const log_helpers_1 = require("./log-helpers");
 const openai_compat_mapping_1 = require("./openai-compat-mapping");
 const litellm_gateway_config_1 = require("./litellm-gateway-config");
 /**
@@ -63,6 +64,7 @@ class LiteLLMGatewayProvider {
             apiKey: config.apiKey,
             baseURL: config.baseURL,
         });
+        (0, log_helpers_1.hideFromInspection)(this, 'client');
         this.endpoint = config.baseURL;
         this.defaultModel = config.defaultModel;
         this.embeddingModel = config.embeddingModel;
@@ -261,7 +263,7 @@ class LiteLLMGatewayProvider {
             this.logger.debug(`Sending conversation to ${this.displayName}`, {
                 model,
                 messageCount: messages.length,
-                options,
+                ...(0, log_helpers_1.describeOptionsForLog)(options),
             });
             const response = await this.client.chat.completions.create({
                 ...rest,
@@ -332,7 +334,7 @@ class LiteLLMGatewayProvider {
             this.logger.debug(`Streaming conversation from ${this.displayName}`, {
                 model,
                 messageCount: messages.length,
-                options,
+                ...(0, log_helpers_1.describeOptionsForLog)(options),
             });
             const stream = await this.client.chat.completions.create({
                 ...rest,
@@ -419,7 +421,7 @@ class LiteLLMGatewayProvider {
             this.logger.debug(`Generating embeddings with ${this.displayName}`, {
                 model,
                 textCount: texts.length,
-                options,
+                ...(0, log_helpers_1.describeOptionsForLog)(options),
             });
             // Extract provider-specific options (like dimensions)
             const { truncate, ...providerOptions } = options || {}; // truncate might not be used but keep pattern

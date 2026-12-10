@@ -25,6 +25,7 @@ import { UbcLlmProxyProvider } from './providers/ubc-llm-proxy-provider';
 import { ConversationImpl } from './conversation';
 import { Conversation, ConversationFactory } from './conversation-interface';
 import type { ZodType } from './types';
+import { hideFromInspection } from './providers/log-helpers';
 
 /**
  * Default LLM configuration
@@ -49,6 +50,8 @@ export class LLMModule implements ConversationFactory {
 	 */
 	constructor(config: Partial<LLMConfig>) {
 		this.config = mergeWithDefaults<LLMConfig>(config, DEFAULT_LLM_CONFIG);
+		// The config holds the API key; keep it out of console.log / util.inspect output.
+		hideFromInspection(this, 'config');
 		this.logger = this.config.logger!;
 		this.provider = this.initializeProvider();
 	}

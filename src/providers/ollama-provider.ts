@@ -36,12 +36,12 @@ import { Ollama, EmbedResponse } from 'ollama';
 import { zodSchemaToJsonSchema } from './zod-json-schema';
 import type { ZodType } from '../types';
 import {
-	ollamaImages,
 	toOllamaMessages,
 	toOllamaTools,
 	fromOllamaToolCalls,
 	mapOllamaDoneReason,
 } from './ollama-mapping';
+import { describeOptionsForLog, hideFromInspection } from './log-helpers';
 
 /**
  * Pulls toolkit-managed fields off `LLMOptions`, maps temperature / maxTokens into Ollama’s
@@ -126,6 +126,7 @@ export class OllamaProvider implements Provider {
 	) {
 		// Instantiate the client here with the host
 		this.client = new Ollama({ host: endpoint });
+		hideFromInspection(this, 'client');
 		this.endpoint = endpoint;
 		this.defaultModel = defaultModel;
 		this.embeddingModel = options?.embeddingModel;
@@ -191,13 +192,14 @@ export class OllamaProvider implements Provider {
 		this.logger.debug('Sending conversation to Ollama', {
 			model,
 			messageCount: messages.length,
-			options,
+			...describeOptionsForLog(options),
 		});
 
-		try {
-			// Convert the messages to the Ollama format
-			const ollamaMessages = toOllamaMessages(messages);
+		// Convert the messages to the Ollama format. Outside the try so an invalid
+		// image surfaces as its own 400 rather than a wrapped provider error.
+		const ollamaMessages = toOllamaMessages(messages);
 
+		try {
 			// Separate known, Ollama-specific, and passthrough options
 			const { ollamaSpecific, rest } = separateOptions(options);
 			const think = ollamaThinkFromEffort(options?.reasoningEffort);
@@ -359,14 +361,11 @@ export class OllamaProvider implements Provider {
 		this.logger.debug('Streaming conversation from Ollama', {
 			model,
 			messageCount: messages.length,
-			options,
+			...describeOptionsForLog(options),
 		});
 
-		const ollamaMessages = messages.map((msg) => ({
-			role: msg.role,
-			content: msg.content,
-			...ollamaImages(msg),
-		}));
+		// Same mapping as sendConversation (images decoded to bytes, tool history kept).
+		const ollamaMessages = toOllamaMessages(messages);
 
 		const { ollamaSpecific, rest } = separateOptions(options);
 		const think = ollamaThinkFromEffort(options?.reasoningEffort);
@@ -474,7 +473,7 @@ export class OllamaProvider implements Provider {
 		this.logger.debug('Generating embeddings with Ollama', {
 			model,
 			textCount: texts.length,
-			options,
+			...describeOptionsForLog(options),
 		});
 
 		try {

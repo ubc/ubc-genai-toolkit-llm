@@ -60,9 +60,34 @@ export function toAnthropicContent(msg: Message): string | ContentBlockParam[] {
 }
 
 /**
+ * Resolves the top-level `system` field for an Anthropic request.
+ *
+ * Anthropic has no `system` role inside `messages`, so system text must travel
+ * in the top-level field. An explicit `systemPrompt` option is used as-is (and
+ * history `system` messages are then ignored, as before). Without one, the
+ * text of any `system` messages in the history is joined (blank line between)
+ * so that `Conversation.addMessage('system', …)` reaches the model.
+ *
+ * @returns The system text, or `systemPrompt` unchanged (possibly `undefined`)
+ *   when neither source has any.
+ */
+export function resolveAnthropicSystem(
+	messages: Message[],
+	systemPrompt?: string
+): string | undefined {
+	if (systemPrompt) {
+		return systemPrompt;
+	}
+	const fromHistory = messages
+		.filter((msg) => msg.role === 'system' && msg.content)
+		.map((msg) => msg.content);
+	return fromHistory.length > 0 ? fromHistory.join('\n\n') : systemPrompt;
+}
+
+/**
  * Maps toolkit messages to Anthropic `MessageParam[]`:
- * - `system` messages are dropped (callers pass system text via the top-level
- *   `system` request field).
+ * - `system` messages are dropped here (their text goes in the top-level
+ *   `system` request field; see {@link resolveAnthropicSystem}).
  * - assistant messages with {@link Message.toolCalls} become text + `tool_use`
  *   blocks.
  * - `tool` messages become `tool_result` blocks in a user message; consecutive

@@ -22,6 +22,7 @@
 import OpenAI from 'openai';
 import { zodResponseFormat } from 'openai/helpers/zod';
 import type { ZodType } from '../types';
+import { hideFromInspection } from './log-helpers';
 import { Provider } from './provider-interface';
 import {
 	LLMOptions,
@@ -70,6 +71,7 @@ export class OpenAIProvider implements Provider {
 			apiKey,
 			...(options?.endpoint ? { baseURL: options.endpoint } : {}),
 		});
+		hideFromInspection(this, 'client');
 		this.defaultModel = defaultModel;
 		this.embeddingModel = options?.embeddingModel;
 		this.logger = logger;
